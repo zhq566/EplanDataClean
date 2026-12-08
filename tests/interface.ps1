@@ -1,0 +1,12 @@
+# Run in x86 Windows PowerShell (STA) after a Release build. Layout simulation only.
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+$a=[Reflection.Assembly]::LoadFrom((Resolve-Path "$PSScriptRoot\..\bin\Release\EplanCleanner.exe"))
+$tmp=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+function Assert($ok,$message){if(!$ok){throw $message}}
+function FindProfiles { $arg=New-Object object[] 1;$arg[0]=[string[]]@($tmp);$a.GetType('EplanCleanner.Discovery').GetMethod('Find',[Reflection.BindingFlags]'Static,NonPublic').Invoke($null,$arg) }
+try{
+ foreach($name in 'One','Two'){foreach($kind in 'Parts','Macros','Images','Documents'){$null=New-Item -Type Directory "$tmp\$kind\$name" -Force};Assert (@(FindProfiles).Count -eq $(if($name -eq 'One'){0}else{1})) 'Missing MDB accepted';[IO.File]::WriteAllText("$tmp\Parts\$name\test.mdb",'fixture');Assert (@(FindProfiles).Count -eq $(if($name -eq 'One'){1}else{2})) 'Wrong profile count'}
+ foreach($factor in 1.25,1.0,1.5){$form=[Activator]::CreateInstance($a.GetType('EplanCleanner.Form1'));try{$tabs=$form.Controls|Where-Object {$_ -is [Windows.Forms.TabControl]};$form.Show();[Windows.Forms.Application]::DoEvents();$tabs.SelectedIndex=3;[Windows.Forms.Application]::DoEvents();$form.Scale([Drawing.SizeF]::new($factor,$factor));$form.PerformLayout();$toolbar=$tabs.TabPages[0].Controls.Find('previewActions',$true)[0];$toolbar.PerformLayout();$centers=@($toolbar.Controls|ForEach-Object {$_.Top+$_.Height/2});$range=$centers|Measure-Object -Minimum -Maximum;Assert (($range.Maximum-$range.Minimum) -le 1) 'Action controls not centered';$page=$tabs.SelectedTab;$table=$page.Controls[0];$picture=$table.GetControlFromPosition(1,0).Controls[0];Assert ($null -ne $picture.Image -and $picture.Width -gt 0) 'Embedded image unavailable';Assert ($form.Width -le 1920 -and $form.Height -le 1080) 'Window exceeds 1080p bounds';Assert ($table.GetControlFromPosition(0,0).Width -gt 250) 'Legal text column too narrow';$boxes=$tabs.TabPages[0].Controls|ForEach-Object {$_.Controls}|Where-Object {$_ -is [Windows.Forms.TextBox]};Assert (@($boxes|Where-Object {$_.Enabled -and !$_.ReadOnly}).Count -eq 4) 'Manual fallback unavailable';"PASS simulated 1920x1080 at $($factor*100)%"} finally{$form.Dispose()}}
+ 'PASS profile discovery: missing MDB, unique and multiple matches; embedded image and editable fallback'
+}finally{if(Test-Path $tmp){Remove-Item -LiteralPath $tmp -Recurse -Force}}

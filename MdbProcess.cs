@@ -1,119 +1,55 @@
-﻿using System;
-using System.Collections;
+using System;
 using System.Collections.Generic;
 using System.Data.OleDb;
 using System.IO;
-using System.Linq;
-using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace EplanCleanner
 {
-    internal class MdbProcess
+    internal static class MdbProcess
     {
-        public List<string> macroFilesList;
-        public List<string> picFilesList;
-        public List<string> docFilesList;
-
-        public MdbProcess()
+        internal static void Read(string database, string[] roots, HashSet<string>[] references)
         {
-            // 在构造函数中初始化List
-            macroFilesList = new List<string>();
-            picFilesList = new List<string>();
-            docFilesList = new List<string>();
-        }
-
-        public void ProcessPath(string md_macro, string md_img, string md_documents)
-        {
-            for (int i = 0; i < macroFilesList.Count; i++)
+            var settings = new OleDbConnectionStringBuilder { Provider = "Microsoft.Jet.OLEDB.4.0", DataSource = database };
+            settings["Mode"] = "Read";
+            try
             {
-                macroFilesList[i] = macroFilesList[i].Replace("$(MD_MACROS)", md_macro);
-            }
-            for (int i = 0; i < picFilesList.Count; i++)
-            {
-                picFilesList[i] = picFilesList[i].Replace("$(MD_IMG)", md_img);
-            }
-            for (int i = 0; i < docFilesList.Count; i++)
-            {
-                docFilesList[i] = docFilesList[i].Replace("$(MD_DOCUMENTS)", md_documents);
-            }
-
-            DateTime now = DateTime.Now;
-            string currentDateTime = now.ToString("yyyy-MM-dd-HH-mm-ss");
-            //日志
-            using (StreamWriter writer = new StreamWriter("./log/DB_macroFilesList" + currentDateTime +".txt"))
-            {
-                foreach (string line in macroFilesList)
+                using (var connection = new OleDbConnection(settings.ConnectionString))
                 {
-                    writer.WriteLine(line); // 写入一行并自动添加换行符
+                    try { connection.Open(); }
+                    catch (OleDbException ex) { throw new IOException("连接失败（请检查驱动、权限或文件占用）：" + ex.Message, ex); }
+                    ReadColumn(connection, "tblpart", "graphicmacro", roots[1], "$(MD_MACROS)", references[1]);
+                    ReadColumn(connection, "tblpart", "groupsymbolmacro", roots[1], "$(MD_MACROS)", references[1]);
+                    ReadColumn(connection, "tblpart", "picturefile", roots[2], "$(MD_IMG)", references[2]);
+                    ReadColumn(connection, "tblQuerytext", "qtext", roots[3], "$(MD_DOCUMENTS)", references[3]);
                 }
             }
-            using (StreamWriter writer = new StreamWriter("./log/DB_picFilesList" + currentDateTime + ".txt"))
-            {
-                foreach (string line in picFilesList)
-                {
-                    writer.WriteLine(line);
-                }
-            }
-            using (StreamWriter writer = new StreamWriter("./log/DB_docFilesList" + currentDateTime + ".txt"))
-            {
-                foreach (string line in docFilesList)
-                {
-                    writer.WriteLine(line);
-                }
-            }
+            catch (Exception ex) { throw new IOException("无法完整读取部件库：" + database + "\n" + ex.Message, ex); }
         }
 
-        public void GetInMdbFiles(String Dir)
+        private static void ReadColumn(OleDbConnection connection, string table, string column, string root, string token, HashSet<string> target)
         {
-            //宏
-            GetFilesFromTbl(Dir, "tblpart", "graphicmacro", macroFilesList);
-            GetFilesFromTbl(Dir, "tblpart", "groupsymbolmacro", macroFilesList);
-            //图片
-            GetFilesFromTbl(Dir, "tblpart", "picturefile", picFilesList);
-            //文档
-            GetFilesFromTbl(Dir, "tblQuerytext", "qtext", docFilesList);
-        }
-
-        public void GetFilesFromTbl(String mdbDir, String tableName, String columnName, List<string> list)
-        {
-            string connectionString = $"Provider=Microsoft.Jet.OLEDB.4.0;Data Source={mdbDir};Persist Security Info=False;";
-
-            using (OleDbConnection connection = new OleDbConnection(connectionString))
-            {
-                try
+            using (var cmd = new OleDbCommand("SELECT [" + column + "] FROM [" + table + "]", connection))
+            using (var rows = cmd.ExecuteReader())
+                while (rows.Read())
                 {
-                    connection.Open();
-
-                    // 创建SQL查询
-                    string query = $"SELECT {columnName} FROM {tableName}";
-
-                    // 创建OleDbCommand
-                    using (OleDbCommand command = new OleDbCommand(query, connection))
+                    string raw = Convert.ToString(rows[0]);
+                    // 文档记录通常为路径 + 换行 + 多语言标题。逐行检查，不能只取第一行后丢弃其他 PDF。
+                    var values = column == "qtext" ? raw.Split(new[]{'\r','\n'}, StringSplitOptions.RemoveEmptyEntries) : new[]{raw};
+                    foreach (string entry in values)
                     {
-                        using (OleDbDataReader reader = command.ExecuteReader())
-                        {
-                            while (reader.Read())
-                            {
-                                // 读取列信息
-                                object columnValue = reader[columnName];
-                                if (columnValue != DBNull.Value)
-                                {
-                                    //Console.WriteLine(columnValue);
-                                    list.Add(columnValue.ToString());
-                                }
-                             }
-                        }
+                    string value = entry.Trim().Trim('"').Replace('/', '\\');
+                    if (value.Length == 0) continue;
+                    // qtext 也包含普通文本；只处理与本工具扫描范围相关的 PDF 引用。
+                    if (column == "qtext" && value.IndexOf(".pdf", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    if (value.StartsWith(token + "\\", StringComparison.OrdinalIgnoreCase)) value = value.Substring(token.Length + 1);
+                    if (value.Contains("$(") || value.Contains("%") || value.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || value.IndexOfAny(new[]{';','*','?','|'}) >= 0 || (column == "qtext" && !value.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidDataException("无法确认引用：" + table + "." + column + " → " + value);
+                    var path = Path.GetFullPath(Path.Combine(root, value));
+                    target.Add(path);
+                    // 相对路径、文本前缀或不同机器上的绝对路径可能指向同名资源；保守保留。
+                    target.Add(Path.GetFileName(path));
                     }
                 }
-                catch (Exception ex)
-                {
-                    Console.WriteLine("Error: " + ex.Message);
-                }
-            }
         }
-
     }
 }

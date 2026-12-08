@@ -8,13 +8,16 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>EplanCleanner</RootNamespace>
     <AssemblyName>EplanCleanner</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
+    <!-- Jet 4.0 is a 32-bit provider. -->
+    <PlatformTarget>x86</PlatformTarget>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
-    <PlatformTarget>AnyCPU</PlatformTarget>
+    <PlatformTarget>x86</PlatformTarget>
     <DebugSymbols>true</DebugSymbols>
     <DebugType>full</DebugType>
     <Optimize>false</Optimize>
@@ -24,7 +27,7 @@
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
-    <PlatformTarget>AnyCPU</PlatformTarget>
+    <PlatformTarget>x86</PlatformTarget>
     <DebugType>pdbonly</DebugType>
     <Optimize>true</Optimize>
     <OutputPath>bin\Release\</OutputPath>
@@ -48,6 +51,11 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="FilesProcess.cs" />
+    <Compile Include="Discovery.cs" />
+    <Compile Include="Form1.Extras.cs" />
+    <Compile Include="Form1.Preview.cs" />
+    <Compile Include="RecycleBin.cs" />
+    <EmbeddedResource Include="Resource\coffee.jpg"><LogicalName>EplanCleanner.coffee.jpg</LogicalName></EmbeddedResource>
     <Compile Include="Form1.cs">
       <SubType>Form</SubType>
     </Compile>
